@@ -1,0 +1,105 @@
+name: iOS App Build
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'ios/**'
+      - 'third_party/whisper.cpp/**'
+      - '.github/workflows/ios-build.yml'
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+jobs:
+  build-xcframework:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1
+        with:
+          key: xcframework-build
+          max-size: 2G
+
+      - name: Build XCFramework
+        run: |
+          cd third_party/whisper.cpp
+          ./build-xcframework.sh
+
+      - name: Upload XCFramework
+        uses: actions/upload-artifact@v4
+        with:
+          name: whisper-xcframework
+          path: third_party/whisper.cpp/build-apple/whisper.xcframework
+          retention-days: 7
+
+  build-ios-app:
+    runs-on: macos-latest
+    needs: build-xcframework
+
+    strategy:
+      matrix:
+        configuration: [Debug, Release]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download XCFramework
+        uses: actions/download-artifact@v4
+        with:
+          name: whisper-xcframework
+          path: third_party/whisper.cpp/build-apple/whisper.xcframework
+
+      - name: Build for iOS Simulator
+        run: |
+          xcodebuild \
+            -project ios/SSTAIApp/SSTAIApp.xcodeproj \
+            -scheme SSTAIApp \
+            -configuration ${{ matrix.configuration }} \
+            -sdk iphonesimulator \
+            -destination 'platform=iOS Simulator,name=iPhone 15' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Build for iOS Device
+        run: |
+          xcodebuild \
+            -project ios/SSTAIApp/SSTAIApp.xcodeproj \
+            -scheme SSTAIApp \
+            -configuration ${{ matrix.configuration }} \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Archive Release builds
+        if: matrix.configuration == 'Release'
+        run: |
+          cd ~/Library/Developer/Xcode/DerivedData
+          find . -name "SSTAIApp.app" -path "*/Build/Products/Release-iphoneos/*" -exec zip -r ~/SSTAIApp-iphoneos.zip {} \;
+          find . -name "SSTAIApp.app" -path "*/Build/Products/Release-iphonesimulator/*" -exec zip -r ~/SSTAIApp-simulator.zip {} \;
+
+      - name: Upload iOS Device Build
+        if: matrix.configuration == 'Release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SSTAIApp-iphoneos-${{ matrix.configuration }}
+          path: ~/SSTAIApp-iphoneos.zip
+          retention-days: 30
+
+      - name: Upload Simulator Build
+        if: matrix.configuration == 'Release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SSTAIApp-simulator-${{ matrix.configuration }}
+          path: ~/SSTAIApp-simulator.zip
+          retention-days: 30
