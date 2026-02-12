@@ -65,6 +65,3 @@ cmake_install.cmake
 compile_commands.json
 Makefile
 imgui.ini
-
-# Third party (should be submodules)
-third_party/
