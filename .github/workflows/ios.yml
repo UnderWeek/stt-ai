@@ -1,0 +1,129 @@
+name: Build iOS App
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+
+env:
+  XCODE_VERSION: '16.2'
+  BUNDLE_ID: ${{ secrets.BUNDLE_ID || 'com.underweek.sst-ai' }}
+  TEAM_ID: ${{ secrets.TEAM_ID }}
+
+jobs:
+  build-ios:
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode_${{ env.XCODE_VERSION }}.app/Contents/Developer
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build whisper.xcframework
+        run: |
+          cd third_party/whisper.cpp
+          ./build-xcframework.sh
+
+      - name: Download Whisper base model
+        run: |
+          mkdir -p third_party/whisper.cpp/examples/whisper.swiftui/whisper.swiftui.demo/Resources/models
+          cd third_party/whisper.cpp
+          bash models/download-ggml-model.sh base examples/whisper.swiftui/whisper.swiftui.demo/Resources/models
+
+      - name: Apply overlay customizations
+        run: |
+          # Copy our customized Swift files over the example
+          cp ios/overlay/LibWhisper.swift third_party/whisper.cpp/examples/whisper.swiftui/whisper.cpp.swift/LibWhisper.swift
+          cp ios/overlay/WhisperState.swift third_party/whisper.cpp/examples/whisper.swiftui/whisper.swiftui.demo/Models/WhisperState.swift
+          cp ios/overlay/ContentView.swift third_party/whisper.cpp/examples/whisper.swiftui/whisper.swiftui.demo/UI/ContentView.swift
+
+      - name: Install signing certificate and provisioning profile
+        if: ${{ secrets.BUILD_CERTIFICATE_BASE64 != '' }}
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          BUILD_PROVISION_PROFILE_BASE64: ${{ secrets.BUILD_PROVISION_PROFILE_BASE64 }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          # Create variables
+          CERTIFICATE_PATH=$RUNNER_TEMP/build_certificate.p12
+          PP_PATH=$RUNNER_TEMP/build_pp.mobileprovision
+          KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
+
+          # Decode certificate and provisioning profile
+          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o $CERTIFICATE_PATH
+          echo -n "$BUILD_PROVISION_PROFILE_BASE64" | base64 --decode -o $PP_PATH
+
+          # Create temporary keychain
+          security create-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
+          security set-keychain-settings -lut 21600 $KEYCHAIN_PATH
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
+
+          # Import certificate
+          security import $CERTIFICATE_PATH -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k $KEYCHAIN_PATH
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
+          security list-keychain -d user -s $KEYCHAIN_PATH
+
+          # Install provisioning profile
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp $PP_PATH ~/Library/MobileDevice/Provisioning\ Profiles
+
+      - name: Prepare ExportOptions.plist
+        run: |
+          # Get the provisioning profile name
+          PROFILE_NAME=$(grep -A1 '<key>Name</key>' ~/Library/MobileDevice/Provisioning\ Profiles/*.mobileprovision | grep '<string>' | sed 's/.*<string>\(.*\)<\/string>.*/\1/' | head -1 || echo "SST-AI Development")
+
+          # Replace placeholders in ExportOptions.plist
+          sed -i '' "s/TEAM_ID_PLACEHOLDER/${{ env.TEAM_ID }}/g" ios/ExportOptions.plist
+          sed -i '' "s/BUNDLE_ID_PLACEHOLDER/${{ env.BUNDLE_ID }}/g" ios/ExportOptions.plist
+          sed -i '' "s/PROFILE_NAME_PLACEHOLDER/${PROFILE_NAME}/g" ios/ExportOptions.plist
+
+          cat ios/ExportOptions.plist
+
+      - name: Build and archive iOS app
+        run: |
+          cd third_party/whisper.cpp/examples/whisper.swiftui
+          xcodebuild clean archive \
+            -project whisper.swiftui.xcodeproj \
+            -scheme WhisperCppDemo \
+            -sdk iphoneos \
+            -configuration Release \
+            -archivePath $RUNNER_TEMP/SST-AI.xcarchive \
+            PRODUCT_BUNDLE_IDENTIFIER="${{ env.BUNDLE_ID }}" \
+            PRODUCT_NAME="SST-AI" \
+            DEVELOPMENT_TEAM="${{ env.TEAM_ID }}" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Development" \
+            | xcpretty || true
+
+      - name: Export .ipa
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath $RUNNER_TEMP/SST-AI.xcarchive \
+            -exportOptionsPlist ${{ github.workspace }}/ios/ExportOptions.plist \
+            -exportPath $RUNNER_TEMP/export \
+            -allowProvisioningUpdates
+
+      - name: Upload .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SST-AI-iOS
+          path: ${{ runner.temp }}/export/*.ipa
+          retention-days: 30
+
+      - name: Upload dSYM for debugging
+        uses: actions/upload-artifact@v4
+        with:
+          name: SST-AI-iOS-dSYM
+          path: ${{ runner.temp }}/SST-AI.xcarchive/dSYMs
+          retention-days: 30

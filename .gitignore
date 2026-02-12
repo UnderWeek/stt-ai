@@ -1,67 +1,31 @@
 # Build directories
 build/
-build-apple/
+*.xcarchive
+*.ipa
+*.dSYM
 
-# Models (large binary files)
+# Models (large files, download separately)
 models/*.bin
 
-# IDE and editor files
+# macOS
+.DS_Store
+
+# Xcode
+xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+
+# C++
+*.o
+*.so
+*.a
+
+# IDE
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
 
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-
-# Xcode
-xcuserdata/
-*.xcodeproj/xcuserdata/
-*.xcworkspace/xcuserdata/
-DerivedData/
-*.moved-aside
-*.pbxuser
-!default.pbxuser
-*.mode1v3
-!default.mode1v3
-*.mode2v3
-!default.mode2v3
-*.perspectivev3
-!default.perspectivev3
-
-# Claude
-.claude/
-
-# iOS
-*.ipa
-*.dSYM.zip
-*.dSYM
-
-# Compiled Object files
-*.o
-*.obj
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-
-# Compiled Static libraries
-*.a
-*.lib
-
-# Executables
-*.exe
-*.out
-sst-ai
-
-# CMake
-CMakeCache.txt
-CMakeFiles/
-cmake_install.cmake
-compile_commands.json
-Makefile
-imgui.ini
+# Logs
+*.log
